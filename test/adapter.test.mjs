@@ -136,3 +136,24 @@ test('restoring the same row without its answer clears stale text without removi
     assert.equal(body.textContent, 'replacement');
   } finally { dispose(); }
 });
+
+test('Solid fieldModes keep provider snapshots distinct from adjacent token deltas', () => {
+  let api;
+  const dispose = render(() => createComponent(ChatMaker, {
+    fieldModes: {'tool.label':'snapshot'},
+    controllerRef: c => { api = c; },
+    template: m => createComponent(MessageField, {message:m,path:'tool.label || status'})
+  }),host);
+  try {
+    api.feed({id:'a',content:'ha',status:'searching',tool:{label:'Wait'}});
+    const old=api.getMessages()[0];
+    api.feed({id:'a',content:'ha',status:'found',tool:{label:'Done'}});
+    assert.equal(host.textContent,'Done');
+    assert.equal(api.getMessages()[0].content,'haha');
+    assert.equal(old.tool.label,'Wait');
+    api.feed({id:'a',tool:null});
+    assert.equal(host.textContent,'found');
+    api.feed({id:'a',status:null});
+    assert.equal(host.textContent,'');
+  } finally {dispose();}
+});
