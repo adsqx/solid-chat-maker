@@ -121,7 +121,7 @@ export function MessageField(props: MessageFieldProps) {
     // Track configured host tag so a new Dynamic host acquires its own renderer.
     messageFieldTag(props.as);
     if (host && host !== boundHost) { boundHost = host; renderer = new FieldRenderer(host); }
-    renderer?.update(pickPath(msg, props.path), !!complete);
+    renderer?.project(msg, props.path, complete ?? !!msg?.complete);
   });
 
   return createDynamic(
