@@ -1,7 +1,7 @@
 import { createEffect, onCleanup, For, type JSX } from 'solid-js';
 import { createSolidStore } from '@adsq/solid-signal-store';
 import { createDynamic, insert } from 'solid-js/web';
-import { ChatEngine, FieldRenderer, messageFieldTag, metadataKey, pickPath, type ChatEngineOptions } from '@adsq/chat-maker-core';
+import { ChatEngine, DEFAULT_MESSAGE_PATH, FieldRenderer, messageFieldTag, metadataKey, pickPath, type ChatEngineOptions } from '@adsq/chat-maker-core';
 
 let portInstance = 0;
 
@@ -37,8 +37,8 @@ export interface ChatController {
 
 export interface ChatMakerProps extends ChatEngineOptions {
   initialMessages?: any[];
-  /** Render-prop "template": receives each message, returns its UI (any layout). */
-  template: (message: any) => JSX.Element;
+  /** Replaces the default answer body, even when the callback returns null. */
+  template?: (message: any) => JSX.Element;
   class?: string;
   /** Receives the imperative controller (feed/reset/getMessages/setMessages). */
   controllerRef?: (c: ChatController) => void;
@@ -88,9 +88,21 @@ export function ChatMaker(props: ChatMakerProps): JSX.Element {
       const message = rowView(row, () => state.messageList[index()]());
       const element = document.createElement('div');
       element.className = 'chat-message';
-      insert(element, () => props.template(message));
+      const roleValue = () => metadataKey(pickPath(message, roleField)) ?? message.role;
+      insert(element, () => {
+        const template = props.template;
+        if (template) return template(message);
+        // Keep field reads inside the projector so a delta never remounts this host.
+        return MessageField({
+          message,
+          class: 'chat-answer',
+          role: 'article',
+          get 'aria-label'() { return roleValue() || undefined; },
+          get path() { return props.contentField || DEFAULT_MESSAGE_PATH; }
+        });
+      });
       createEffect(() => {
-        const role = metadataKey(pickPath(message, roleField)) ?? message.role;
+        const role = roleValue();
         if (role == null) element.removeAttribute('data-role');
         else element.dataset.role = String(role);
       });
@@ -107,6 +119,8 @@ export interface MessageFieldProps {
   complete?: boolean;
   class?: string;
   as?: string;
+  role?: JSX.HTMLAttributes<HTMLElement>['role'];
+  'aria-label'?: string;
 }
 
 /** Incremental safe DOM rendering for one Markdown field. */
@@ -126,6 +140,11 @@ export function MessageField(props: MessageFieldProps) {
 
   return createDynamic(
     () => messageFieldTag(props.as) as keyof JSX.IntrinsicElements,
-    { ref: (el: HTMLElement) => { host = el; }, get class() { return props.class; } }
+    {
+      ref: (el: HTMLElement) => { host = el; },
+      get class() { return props.class; },
+      get role() { return props.role; },
+      get 'aria-label'() { return props['aria-label']; }
+    }
   );
 }
