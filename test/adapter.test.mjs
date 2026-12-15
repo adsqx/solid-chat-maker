@@ -76,3 +76,63 @@ test('only the selected nested value is rendered, and unmount closes the stream'
   } finally { dispose(); }
   await assert.rejects(stream.start({ url: '/chat' }), /Disposed/);
 });
+
+test('default body renders only answer text, preserving Markdown nodes across feed and completion', () => {
+  let api;
+  const dispose = render(() => createComponent(ChatMaker, {
+    controllerRef: c => { api = c; },
+    initialMessages: [
+      { role: 'user', content: 'History', complete: true },
+      { role: 'assistant', delta: { tool: 'hidden' }, thinking: 'hidden', complete: true }
+    ]
+  }), host);
+  try {
+    const answers = () => [...host.querySelectorAll('.chat-message > .chat-answer[role="article"]')];
+    assert.equal(answers()[0].getAttribute('aria-label'), 'user');
+    assert.equal(host.textContent, 'History');
+    const feed = content => api.feed({ id: 'm', role: 'assistant', choices: [{ delta: { content } }] });
+    feed('**Bold** start ');
+    const live = answers()[2];
+    assert.equal(live.getAttribute('aria-label'), 'assistant');
+    const first = live.querySelector('strong').firstChild;
+    feed('end');
+    api.feed({ id: 'm', role: 'assistant', done: true });
+    assert.equal(answers()[2], live);
+    assert.equal(live.querySelector('strong').firstChild, first);
+    assert.equal(live.textContent, 'Bold start end');
+    assert.equal(host.textContent, 'HistoryBold start end');
+  } finally { dispose(); }
+});
+
+test('contentField overrides the default; a custom template can suppress a row body', () => {
+  const initialMessages = [{ role: 'user', content: 'not selected', payload: { parts: [{ body: 'only this' }] }, complete: true }];
+  for (const [options, expected] of [
+    [{ contentField: 'payload.parts[0].body' }, 'only this'],
+    [{ template: () => null }, ''],
+    [{ template: m => m.payload.parts[0].body.toUpperCase() }, 'ONLY THIS']
+  ]) {
+    const dispose = render(() => createComponent(ChatMaker, { initialMessages, ...options }), host);
+    try {
+      assert.equal(host.textContent, expected);
+      assert.equal(host.querySelectorAll('.chat-answer').length, options.template ? 0 : 1);
+    } finally { dispose(); }
+  }
+});
+
+test('restoring the same row without its answer clears stale text without removing the row', () => {
+  let api;
+  const row = { id: 'm', role: 'assistant', complete: true };
+  const dispose = render(() => createComponent(ChatMaker, {
+    initialMessages: [{ ...row, content: 'first answer' }],
+    controllerRef: c => { api = c; }
+  }), host);
+  try {
+    const body = host.querySelector('.chat-answer');
+    assert.equal(body.textContent, 'first answer');
+    api.setMessages([{ ...row, thinking: 'not selected' }]);
+    assert.equal(host.textContent, '');
+    assert.equal(host.querySelector('.chat-answer'), body);
+    api.setMessages([{ ...row, content: 'replacement' }]);
+    assert.equal(body.textContent, 'replacement');
+  } finally { dispose(); }
+});

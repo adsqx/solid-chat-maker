@@ -4,13 +4,25 @@ Browser components and streaming bindings for [Chat Maker Core](https://github.c
 
 ## Install
 
-In a project using SolidJS 1.9.14 or compatible 1.x, install one matching core and the adapter together. Replace the two revision placeholders with reviewed commit hashes. Use the core revision pinned in this adapter's `package.json` (version `0.0.0-stream.10`).
+In a project using SolidJS 1.9.14 or compatible 1.x, install one matching core and the adapter together. Replace the two revision placeholders with reviewed commit hashes. Use the core revision pinned in this adapter's `package.json` (version `0.0.0-stream.12`).
 
 ```sh
 npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' @adsq/solid-signal-store@0.2.0 @adsq/jsnq@0.2.0
 ```
 
 Git installs use `prepare` to compile TypeScript. Review lifecycle scripts before allowing them. In a checkout, use Node 22.13+ or 24, then `npm install`, `npm test` and `npm pack`. The tests mount the adapter in jsdom and mock fetch. Git installation does not require either Chat Maker package to have a release on the npm registry.
+
+## Default answer, or your own template
+
+No template is required for history or manual input. For example:
+
+```tsx
+import { ChatMaker } from '@adsq/chat-maker-solid';
+
+<ChatMaker initialMessages={[{ role: 'assistant', content: '**Ready**', complete: true }]} />
+```
+
+The default `.chat-answer` article inside each `.chat-message` uses the same incremental renderer as `MessageField`. The core's `DEFAULT_MESSAGE_PATH` selects a single answer (including `content`, `text` and `choices[0].delta.content`), not all provider fields. Use `contentField="payload.parts[0].body"` to replace that selection. With an explicit `template` callback you own the entire row body: return one or more fields, call a trusted formatter or return `null` to leave the body empty. An empty callback result never triggers the default answer.
 
 ## Select the visible fields
 
@@ -46,7 +58,7 @@ For a single answer without custom slots use `createChatStream(() => host, optio
 
 Pass `mode: 'worker'` and `workerUrl` pointing to a trusted same-origin copy of `@adsq/chat-maker-core/stream.worker.mjs`. Serve that asset as JavaScript and allow it in the application's CSP. In Worker mode the Worker fetches and parses the response; main mode loads no Worker. Preserve the core's lazy main chunk when bundling. For detailed limits see the core README.
 
-Set `batchMs` (0–50, default 16) and `maxBatchCost` (1–1,048,576, default 65,536) at initialization or override them on an individual `start` request. The soft cap counts UTF-16 text units and 32 per markup operation at frame boundaries, not bytes or model tokens.
+Set `batchMs` (0–50, default 16) and `maxBatchCost` (1–1,048,576, default 65,536) at initialization or override them on an individual `start` request. The soft cap counts selected input text in UTF-16 units and 32 per custom non-string value at frame boundaries, not bytes or model tokens.
 
 ## Existing history and manual input
 
@@ -59,3 +71,10 @@ Import `ChatMaker` and `MessageField` from `@adsq/chat-maker-solid`. The followi
 ```
 
 Manual `feed` accepts decoded chunks and processes them on the main thread. For a live Worker stream, use the stream bindings above rather than feeding the same tokens again. The `connectChatHistory` helper is available from `/stream` for custom history slots.
+
+
+## One default renderer
+
+Both MessageField and /stream use Chat Maker Core's FieldCodec and SafeDomOps. The framework owns the surrounding template. Pass a path such as `key.key2.key3`, `{{key.key2.key3}}` or `{{items[0].label || title}}`; only data paths are accepted, not executable expressions. Changing the selected path resets that field. Use the same ID for successive fragments. Identical adjacent text deltas append twice; set contentMode to snapshot when each incoming value replaces the preceding field. A correction does not rebuild surrounding rows. Restored records should include complete: true if no more text is expected. Host render callbacks remain the application's responsibility.
+
+For JSX pass the path as a string prop, e.g. `<MessageField message={row} path="{{key.key2.key3}}" />`. JSX expression evaluation and custom render functions stay on the main thread. A Worker only receives field descriptors for template bindings.
