@@ -2,15 +2,27 @@
 
 Browser components and streaming bindings for [Chat Maker Core](https://github.com/adsqx/chat-maker-core). The application owns the endpoint, templates and CSS. No framework or parser is bundled with this adapter.
 
-## Install
+## Install from npm
 
-In a project using SolidJS 1.9.14 or compatible 1.x, install one matching core and the adapter together. Replace the two revision placeholders with reviewed commit hashes. Use the core revision pinned in this adapter's `package.json` (version `0.0.0-stream.13`).
+Use SolidJS `^1.9.14` and `@adsq/solid-signal-store` `^0.2.0`. The registry install was verified with SolidJS 1.9.14 and Solid Signal Store 0.2.1.
+
+Install one copy of Core alongside [@adsq/chat-maker-solid](https://www.npmjs.com/package/@adsq/chat-maker-solid) at the application root:
 
 ```sh
-npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' @adsq/solid-signal-store@0.2.0 @adsq/jsnq@0.2.0
+npm install @adsq/chat-maker-core@0.0.0-stream.13 @adsq/chat-maker-solid@0.0.0-stream.13 @adsq/solid-signal-store@0.2.1
 ```
 
-Git installs use `prepare` to compile TypeScript. Review lifecycle scripts before allowing them. In a checkout, use Node 22.13+ or 24, then `npm install`, `npm test` and `npm pack`. The tests mount the adapter in jsdom and mock fetch. Git installation does not require either Chat Maker package to have a release on the npm registry.
+The `next` dist-tag tracks the preview release for both packages. Use matching Core and adapter versions; pin the exact version for reproducible installs.
+
+## Install from Git (source alternative)
+
+Replace `CORE_SHA` and `ADAPTER_SHA` with reviewed commits. Use the Core revision pinned in this adapter's `package.json` for the chosen adapter commit.
+
+```sh
+npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' @adsq/solid-signal-store@0.2.1
+```
+
+Git installs build via `prepare`; allow lifecycle scripts only for revisions you trust. For a source checkout, use Node 22.13+ or 24, then run `npm ci`, `npm test` and `npm pack`. Tests mount the adapter in jsdom and mock fetch.
 
 ## Default answer, or your own template
 
