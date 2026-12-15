@@ -30,7 +30,7 @@
   "peerDependencies": {
     "@adsq/chat-maker-core": "0.0.0-stream.13",
     "solid-js": "^1.9.14",
-    "@adsq/solid-signal-store": "0.2.0"
+    "@adsq/solid-signal-store": "^0.2.0"
   },
   "devDependencies": {
     "@adsq/chat-maker-core": "git+https://github.com/adsqx/chat-maker-core.git#347218046a31e3804fa44f1ed6fe48f1449abf6f",
