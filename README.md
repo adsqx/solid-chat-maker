@@ -9,7 +9,7 @@ Use SolidJS `^1.9.14` and `@adsq/solid-signal-store` `^0.2.0`. The registry inst
 Install one copy of Core alongside [@adsq/chat-maker-solid](https://www.npmjs.com/package/@adsq/chat-maker-solid) at the application root:
 
 ```sh
-npm install @adsq/chat-maker-core@0.0.0-stream.13 @adsq/chat-maker-solid@0.0.0-stream.13 @adsq/solid-signal-store@0.2.1
+npm install @adsq/chat-maker-core@0.0.0-stream.14 @adsq/chat-maker-solid@0.0.0-stream.14 @adsq/solid-signal-store@0.2.1
 ```
 
 The `next` dist-tag tracks the preview release for both packages. Use matching Core and adapter versions; pin the exact version for reproducible installs.
