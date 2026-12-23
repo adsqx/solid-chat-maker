@@ -109,6 +109,7 @@ test('contentField overrides the default; a custom template can suppress a row b
   for (const [options, expected] of [
     [{ contentField: 'payload.parts[0].body' }, 'only this'],
     [{ template: () => null }, ''],
+    [{ template: () => null, children: () => 'ignored' }, ''],
     [{ template: m => m.payload.parts[0].body.toUpperCase() }, 'ONLY THIS']
   ]) {
     const dispose = render(() => createComponent(ChatMaker, { initialMessages, ...options }), host);
@@ -156,4 +157,173 @@ test('Solid fieldModes keep provider snapshots distinct from adjacent token delt
     api.feed({id:'a',status:null});
     assert.equal(host.textContent,'');
   } finally {dispose();}
+});
+
+test('only changed rows and selected values wake up during a simulated tool stream', async t => {
+  const { FieldRenderer } = await import('@adsq/chat-maker-core');
+  const writes = t.mock.method(FieldRenderer.prototype, 'update');
+  const initialMessages = Array.from({ length: 256 }, (_, i) => ({
+    id: String(i), content: 'saved', complete: true
+  }));
+  let api, templates = 0, keys = 0;
+  const dispose = render(() => createComponent(ChatMaker, {
+    initialMessages, controllerRef: c => { api = c; },
+    messageKey: m => { keys++; return m.id; },
+    template: m => {
+      templates++;
+      if (m.id !== 'live') return m.content;
+      return [
+        createComponent(MessageField, { message: m, path: 'content', class: 'body' }),
+        createComponent(MessageField, { message: m, path: '{{tool.label || status}}', class: 'tool' })
+      ];
+    }
+  }), host);
+  try {
+    api.feed({ id: 'live', content: 'go', tool: { label: 'working' } });
+    const first = host.querySelector('.chat-message');
+    const tool = host.querySelector('.tool');
+    const snapshot = api.getMessages();
+    assert.equal(writes.mock.callCount(), 2);
+    keys = 0;
+    for (let i = 0; i < 100; i++) api.feed({ id: 'live', tool: { progress: i } });
+    assert.equal(keys, 100);
+    assert.equal(templates, 257);
+    assert.equal(writes.mock.callCount(), 2);
+    api.feed(Array.from({ length: 100 }, () => ({ id: 'live', content: '!' })));
+    assert.equal(keys, 101);
+    assert.equal(writes.mock.callCount(), 3);
+    assert.equal(host.querySelector('.body').textContent, 'go' + '!'.repeat(100));
+    assert.equal(snapshot.at(-1).content, 'go');
+    assert.equal(snapshot.at(-1).tool.progress, undefined);
+    assert.equal(host.querySelector('.chat-message'), first);
+    assert.equal(host.querySelector('.tool'), tool);
+    assert.equal(tool.textContent, 'working');
+    api.feed({ id: 'live', tool: null, status: 'done' });
+    assert.equal(tool.textContent, 'done');
+    assert.equal(writes.mock.callCount(), 4);
+  } finally { dispose(); }
+});
+
+test('role changes preserve a row unless explicitly split, and history reorders by key', () => {
+  for (const splitOnRoleChange of [false, true]) {
+    let api;
+    const dispose = render(() => createComponent(ChatMaker, {
+      splitOnRoleChange, controllerRef: c => { api = c; }
+    }), host);
+    try {
+      api.feed({ id: 'x', role: 'assistant', content: 'A' });
+      const first = host.querySelector('.chat-answer');
+      api.feed({ id: 'x', role: 'tool', content: 'B' });
+      const rows = [...host.querySelectorAll('.chat-answer')];
+      assert.equal(rows[0], first);
+      assert.equal(rows.length, splitOnRoleChange ? 2 : 1);
+      assert.equal(rows.at(-1).getAttribute('aria-label'), 'tool');
+      assert.equal(rows.at(-1).parentElement.dataset.role, 'tool');
+      assert.equal(rows.at(-1).textContent, splitOnRoleChange ? 'B' : 'AB');
+      api.setMessages([{ id: 'new', content: 'top' }, ...api.getMessages()]);
+      assert.equal(host.querySelectorAll('.chat-answer')[1], first);
+    } finally { dispose(); }
+  }
+});
+
+test('custom key restores duplicate IDs and supports conditional child templates', () => {
+  let api;
+  const initialMessages = [
+    { id: 'x', key: 'a', tool: { label: 'A' } },
+    { id: 'x', key: 'b', tool: { label: 'B' } }
+  ];
+  const dispose = render(() => createComponent(ChatMaker, {
+    controllerRef: c => { api = c; }, initialMessages,
+    messageKey: m => m.key,
+    children: m => 'tool' in m ? m.tool.label : Object.keys(m).join(',')
+  }), host);
+  try {
+    const [a, b] = host.querySelectorAll('.chat-message');
+    api.setMessages([initialMessages[1], { id: 'x', key: 'a', extra: 1 }]);
+    assert.deepEqual([...host.querySelectorAll('.chat-message')], [b, a]);
+    assert.equal(a.textContent, 'id,key,extra');
+    api.setMessages([initialMessages[1], { id: 'x', key: 'a', answer: 42 }]);
+    assert.equal(a.textContent, 'id,key,answer');
+  } finally { dispose(); }
+});
+
+test('dynamic path and host select the current value without invoking provider getters', async () => {
+  const { createSignal } = await import('solid-js');
+  const [path, setPath] = createSignal('content');
+  const [as, setAs] = createSignal('section');
+  const dispose = render(() => createComponent(MessageField, {
+    message: { content: 'A', title: 'B', get complete() { throw Error('provider accessor'); } },
+    get path() { return path(); }, get as() { return as(); }
+  }), host);
+  try {
+    assert.equal(host.querySelector('section').textContent, 'A');
+    setPath('missing');
+    assert.equal(host.textContent, '');
+    setPath('title');
+    setAs('article');
+    assert.equal(host.querySelector('article').textContent, 'B');
+    setAs('script');
+    assert.equal(host.firstElementChild.localName, 'div');
+    assert.equal(host.textContent, 'B');
+  } finally { dispose(); }
+});
+
+test('byte-split SSE appends repeated UTF-8 tokens and delivers tool snapshots', async t => {
+  const frames = [
+    { id: 'm', role: 'assistant', content: 'ż', tool: { label: 'wait' } },
+    { id: 'm', content: 'ż', tool: { label: 'ready' } }
+  ];
+  const bytes = new TextEncoder().encode(frames.map(f => 'data: ' + JSON.stringify(f) + '\n\n').join('') + 'data: [DONE]\n\n');
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    }
+  }), { headers: { 'Content-Type': 'text/event-stream' } }));
+  const { stream, dispose } = mountTemplate();
+  const body = host.querySelector('section'), tool = document.createElement('aside');
+  try {
+    stream.bind({ host: body, path: 'content' });
+    stream.bind({ host: tool, path: 'tool.label', when: label => label !== 'wait', select: label => label.toUpperCase() });
+    await stream.start({ url: '/chat', fieldModes: { 'tool.label': 'snapshot' } });
+    assert.equal(body.textContent, 'żż');
+    assert.equal(tool.textContent, 'READY');
+  } finally { dispose(); }
+});
+
+test('the owning component cancels a live Worker request and releases the worker', async () => {
+  const { createChatStream } = await import('@adsq/chat-maker-solid/stream');
+  const previous = globalThis.Worker;
+  let created = 0, terminated = 0, stream;
+  const packets = [];
+  globalThis.Worker = class {
+    constructor(url, options) {
+      created++;
+      assert.equal(url.href, 'https://example.test/stream.worker.mjs');
+      assert.equal(options.type, 'module');
+    }
+    postMessage(command) { packets.push(command); }
+    terminate() { terminated++; }
+  };
+  try {
+    assert.throws(() => createChatStream(() => host, { mode: 'main' }), /Solid owner/);
+    const dispose = render(() => {
+      const section = document.createElement('section');
+      stream = createChatStream(() => section, { mode: 'worker', workerUrl: '/stream.worker.mjs' });
+      return section;
+    }, host);
+    assert.equal(created, 0);
+    const pending = stream.start({ url: '/chat' });
+    assert.equal(created, 1);
+    assert.equal(packets[0].request.url, 'https://example.test/chat');
+    dispose();
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.deepEqual(packets[1], { run: packets[0].run });
+    assert.equal(terminated, 1);
+    await assert.rejects(stream.start({ url: '/chat' }), /Disposed/);
+    assert.equal(created, 1);
+  } finally {
+    if (previous === undefined) delete globalThis.Worker;
+    else globalThis.Worker = previous;
+  }
 });
