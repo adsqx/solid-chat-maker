@@ -2,27 +2,23 @@
 
 Browser components and streaming bindings for [Chat Maker Core](https://github.com/adsqx/chat-maker-core). The application owns the endpoint, templates and CSS. No framework or parser is bundled with this adapter.
 
-## Install from npm
+## Install the Git preview
 
-Use SolidJS `^1.9.14` and `@adsq/solid-signal-store` `^0.2.0`. The registry install was verified with SolidJS 1.9.14 and Solid Signal Store 0.2.1.
-
-Install one copy of Core alongside [@adsq/chat-maker-solid](https://www.npmjs.com/package/@adsq/chat-maker-solid) at the application root:
+This branch targets Core and adapter `0.0.0-stream.14` with SolidJS `^1.9.14`. Use matching reviewed commits for both packages. Replace `CORE_SHA` with the Core revision in the adapter's `package.json` and `ADAPTER_SHA` with the adapter commit.
 
 ```sh
-npm install @adsq/chat-maker-core@0.0.0-stream.14 @adsq/chat-maker-solid@0.0.0-stream.14 @adsq/solid-signal-store@0.2.1
+npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' solid-js@^1.9.14
 ```
 
-The `next` dist-tag tracks the preview release for both packages. Use matching Core and adapter versions; pin the exact version for reproducible installs.
+Git installs build via `prepare`. Allow lifecycle scripts only for revisions you trust. To test a source checkout, use Node 22.13+ or 24, then run `npm install`, `npm test` and `npm pack`. Tests check public JSX types, mount the adapter in jsdom and simulate network streams.
 
-## Install from Git (source alternative)
+### Earlier npm release
 
-Replace `CORE_SHA` and `ADAPTER_SHA` with reviewed commits. Use the Core revision pinned in this adapter's `package.json` for the chosen adapter commit.
+The published `stream.13` pair uses Solid Signal Store. The Git preview uses Solid's native signals and has no separate store requirement.
 
 ```sh
-npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' @adsq/solid-signal-store@0.2.1
+npm install @adsq/chat-maker-core@0.0.0-stream.13 @adsq/chat-maker-solid@0.0.0-stream.13 @adsq/solid-signal-store@0.2.1
 ```
-
-Git installs build via `prepare`; allow lifecycle scripts only for revisions you trust. For a source checkout, use Node 22.13+ or 24, then run `npm ci`, `npm test` and `npm pack`. Tests mount the adapter in jsdom and mock fetch.
 
 ## Default answer, or your own template
 
@@ -72,18 +68,45 @@ Pass `mode: 'worker'` and `workerUrl` pointing to a trusted same-origin copy of 
 
 Set `batchMs` (0–50, default 16) and `maxBatchCost` (1–1,048,576, default 65,536) at initialization or override them on an individual `start` request. The soft cap counts selected input text in UTF-16 units and 32 per custom non-string value at frame boundaries, not bytes or model tokens.
 
-## Existing history and manual input
-
-Import `ChatMaker` and `MessageField` from `@adsq/chat-maker-solid`. The following fragment assumes existing `history` and a controller variable. Access `feed`, `getMessages`, `setMessages` and `reset` via the `controllerRef` callback.
+## Typed history, tools and manual input
 
 ```tsx
-<ChatMaker initialMessages={history} controllerRef={api => { controller = api; }}
-  template={m => <MessageField message={m} path="content" complete={m.complete} />}
-/>
+import { ChatMaker, MessageField, type ChatController } from '@adsq/chat-maker-solid';
+
+interface Reply {
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  content?: string;
+  tool?: { label: string; results?: { title: string }[] };
+  complete?: boolean;
+}
+
+export function Conversation() {
+  let chat!: ChatController<Reply>;
+  const history: readonly Reply[] = [{ id: 'm', role: 'assistant', content: 'Starting' }];
+  return <>
+    <ChatMaker<Reply>
+      initialMessages={history}
+      controllerRef={api => { chat = api; }}
+      fieldModes={{ 'tool.label': 'snapshot', 'tool.results': 'snapshot' }}
+      template={message => <>
+        <MessageField message={message} path="content" />
+        <MessageField message={message} path="tool.results[0].title || tool.label" />
+      </>}
+    />
+    <button onClick={() => chat.feed([
+      { id: 'm', tool: { label: 'Searching' } },
+      { id: 'm', content: '…', tool: { results: [{ title: 'Result' }] } }
+    ])}>Add batch</button>
+  </>;
+}
 ```
 
-Manual `feed` accepts decoded chunks and processes them on the main thread. For a live Worker stream, use the stream bindings above rather than feeding the same tokens again. The `connectChatHistory` helper is available from `/stream` for custom history slots.
+`ChatMakerProps<T>` infers the message type from readonly history or an explicit generic. A JSX child callback is also supported. An explicit `template` takes precedence. Render a conditional or custom tool with regular Solid JSX. The controller aliases `ChatMakerHandle<T>` and `ChatController<T>` expose `feed`, `reset`, `getMessages` and `setMessages`. Validate provider-specific data at your boundary. Types describe the expected record shape and cannot guarantee that every streamed frame is complete.
 
+`initialMessages` and engine options configure a mounted instance. Use `setMessages` to replace history. Treat the results of `getMessages()` as read-only snapshots and template arguments as live views. Each row tracks the top-level fields a template reads. `MessageField` also compares its selected value, so an adjacent tool status change can leave the Markdown renderer idle. Passing an array to `feed` coalesces updates by row before publishing them. Existing rows keep their DOM hosts when restored in a different order with stable IDs. Use `messageKey` for custom display identity and `idField` for provider identity. Anonymous rows use their array positions.
+
+Manual `feed` processes decoded chunks on the main thread. A live Worker stream uses the bindings above. Sending the same tokens to both APIs duplicates the work. The `connectChatHistory` helper is available from `/stream` for custom history slots.
 
 ## One default renderer
 

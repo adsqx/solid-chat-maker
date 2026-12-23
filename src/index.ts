@@ -1,110 +1,99 @@
-import { createEffect, onCleanup, For, type JSX } from 'solid-js';
-import { createSolidStore } from '@adsq/solid-signal-store';
+import { batch, createEffect, createMemo, createSignal, For, type JSX } from 'solid-js';
 import { createDynamic, insert } from 'solid-js/web';
-import { ChatEngine, DEFAULT_MESSAGE_PATH, FieldRenderer, messageFieldTag, metadataKey, pickPath, type ChatEngineOptions } from '@adsq/chat-maker-core';
+import {
+  ChatEngine, DEFAULT_MESSAGE_PATH, FieldRenderer, messageFieldTag, metadataKey, pickPath, rowKey,
+  type ChatEngineOptions, type ChatMakerHandle, type ChatMessage
+} from '@adsq/chat-maker-core';
+import { createRow, restoreRows } from './rows.js';
 
-let portInstance = 0;
+export type { ChatMakerHandle, ChatMakerHandle as ChatController, ChatMessage, ChatEngineOptions, FieldModes } from '@adsq/chat-maker-core';
 
-type Row = { id: unknown; role: unknown };
-
-// Keep a row identity across immutable snapshots. Reading a field tracks the
-// current store entry, including lookups that require own data descriptors.
-function rowView(row: Row, current: () => Record<PropertyKey, unknown>) {
-  function read(key: PropertyKey) {
-    if (key === 'id' || key === 'role') return row[key];
-    return Object.getOwnPropertyDescriptor(current() ?? {}, key)?.value;
-  }
-  return new Proxy(Object.create(null), {
-    get: (_, key) => read(key),
-    getOwnPropertyDescriptor(_, key) {
-      const value = read(key);
-      if (value === undefined && !Object.hasOwn(current() ?? {}, key)) return;
-      return { value, writable: false, enumerable: true, configurable: true };
-    },
-    has: (_, key) => Object.hasOwn(current() ?? {}, key),
-    ownKeys: () => Object.keys(current() ?? {}),
-    set: () => false, defineProperty: () => false, deleteProperty: () => false,
-    preventExtensions: () => false, setPrototypeOf: () => false
-  });
-}
-
-export interface ChatController {
-  feed: (chunk: any | any[]) => void;
-  reset: () => void;
-  getMessages: () => any[];
-  setMessages: (msgs: any[]) => void;
-}
-
-export interface ChatMakerProps extends ChatEngineOptions {
-  initialMessages?: any[];
+export interface ChatMakerProps<T extends object = ChatMessage> extends ChatEngineOptions {
+  initialMessages?: readonly T[];
   /** Replaces the default answer body, even when the callback returns null. */
-  template?: (message: any) => JSX.Element;
+  template?: (message: T) => JSX.Element;
+  /** JSX child callback, used when template is absent. */
+  children?: (message: T) => JSX.Element;
+  /** Stable row identity for restored history. Does not change Core's feed grouping. */
+  messageKey?: (message: T) => string | number;
   class?: string;
-  /** Receives the imperative controller (feed/reset/getMessages/setMessages). */
-  controllerRef?: (c: ChatController) => void;
+  controllerRef?: (controller: ChatMakerHandle<T>) => void;
 }
 
-export function ChatMaker(props: ChatMakerProps): JSX.Element {
+export function ChatMaker<T extends object = ChatMessage>(props: ChatMakerProps<T>): JSX.Element {
   const engine = new ChatEngine(props);
-  if (props.initialMessages && props.initialMessages.length) engine.setMessages(props.initialMessages);
+  const initial = props.initialMessages;
+  if (initial?.length) engine.setMessages(initial);
 
-  const api = createSolidStore({ messageList: [...engine.getMessages()] }, 'chat-maker-port:'+ ++portInstance);
-  onCleanup(() => api.destroy());
-  const state = api.store;
-  const messages = () => state.messageList();
-  const setMessages = (value: any[]) => { state.$draft.messageList = value; };
+  const roleField = props.roleField ?? 'role';
+  const idField = props.idField ?? 'message.message_id';
+  const split = !!props.splitOnRoleChange;
+  const messageKey = props.messageKey;
+  function keyOf(message: ChatMessage, index: number) {
+    if (messageKey) return messageKey(message as T);
+    const id = metadataKey(message.id) ?? metadataKey(pickPath(message, idField));
+    return id === undefined ? index : rowKey(id, metadataKey(message.role), split);
+  }
 
-  const controller: ChatController = {
-    feed: (c) => setMessages([...engine.feed(c)]),
-    reset: () => { engine.reset(); setMessages([]); },
-    getMessages: () => engine.getMessages(),
-    setMessages: (m) => { engine.setMessages(m); setMessages([...engine.getMessages()]); },
+  let rows = engine.getMessages().map((message, index) => createRow(keyOf(message, index), message));
+  const [listRows, setRows] = createSignal(rows);
+  const controller: ChatMakerHandle<T> = {
+    feed: chunk => batch(() => {
+      // Only a new or re-keyed row needs a structural update to <For>.
+      let next = rows;
+      function publish(index: number, row: ChatMessage) {
+        const key = keyOf(row, index);
+        const slot = next[index];
+        if (slot && slot.key === key) slot.publish(row);
+        else {
+          if (next === rows) next = rows.slice();
+          next[index] = createRow(key, row);
+        }
+      }
+      if (Array.isArray(chunk)) {
+        const changes = new Map<number, ChatMessage>();
+        engine.feedChanges(chunk, ({ index, row }) => changes.set(index, row));
+        for (const [index, row] of changes) publish(index, row);
+      } else {
+        engine.feedChanges(chunk, ({ index, row }) => publish(index, row));
+      }
+      if (next !== rows) setRows(rows = next);
+    }),
+    reset() {
+      engine.reset();
+      setRows(rows = []);
+    },
+    getMessages: () => engine.getMessages() as T[],
+    setMessages: messages => batch(() => {
+      engine.setMessages(messages);
+      setRows(rows = restoreRows(rows, engine.getMessages(), keyOf));
+    }),
   };
   props.controllerRef?.(controller);
 
-  const roleField = props.roleField ?? 'role';
-
-  let slots: Row[] = [];
-  function rows() {
-    const list = messages();
-    let next = slots;
-    for (let i = 0; i < list.length; i++) {
-      const message = list[i], old = slots[i];
-      if (old && old.id === message.id && old.role === message.role) continue;
-      if (next === slots) next = slots.slice(0, list.length);
-      next[i] = { id: message.id, role: message.role };
-    }
-    if (next.length !== list.length) next = next.slice(0, list.length);
-    slots = next;
-    return slots;
-  }
-
-  // Construct these two hosts directly, without a string template or HTML sink.
   const list = document.createElement('div');
   createEffect(() => { list.className = props.class ?? ''; });
   insert(list, For({
-    get each() { return rows(); },
-    children: (row, index) => {
-      const message = rowView(row, () => state.messageList[index()]());
+    get each() { return listRows(); },
+    children: ({ message }) => {
       const element = document.createElement('div');
       element.className = 'chat-message';
-      const roleValue = () => metadataKey(pickPath(message, roleField)) ?? message.role;
+      const roleValue = createMemo(() => metadataKey(pickPath(message, roleField)) ?? metadataKey(message.role));
       insert(element, () => {
-        const template = props.template;
-        if (template) return template(message);
-        // Keep field reads inside the projector so a delta never remounts this host.
+        const template = props.template ?? props.children;
+        if (template) return template(message as T);
         return MessageField({
           message,
           class: 'chat-answer',
           role: 'article',
-          get 'aria-label'() { return roleValue() || undefined; },
+          get 'aria-label'() { return roleValue(); },
           get path() { return props.contentField || DEFAULT_MESSAGE_PATH; }
         });
       });
       createEffect(() => {
         const role = roleValue();
         if (role == null) element.removeAttribute('data-role');
-        else element.dataset.role = String(role);
+        else element.dataset.role = role;
       });
       return element;
     }
@@ -112,8 +101,8 @@ export function ChatMaker(props: ChatMakerProps): JSX.Element {
   return list;
 }
 
-export interface MessageFieldProps {
-  message: any;
+export interface MessageFieldProps<T = unknown> {
+  message: T;
   /** dot/bracket path with || fallbacks. */
   path: string;
   complete?: boolean;
@@ -124,24 +113,20 @@ export interface MessageFieldProps {
 }
 
 /** Incremental safe DOM rendering for one Markdown field. */
-export function MessageField(props: MessageFieldProps) {
-  let host: HTMLElement | undefined;
-  let renderer: FieldRenderer | undefined;
-  let boundHost: HTMLElement | undefined;
-
-  createEffect(() => {
-    const msg = props.message;        // tracked
-    const complete = props.complete;  // tracked
-    // Track configured host tag so a new Dynamic host acquires its own renderer.
-    messageFieldTag(props.as);
-    if (host && host !== boundHost) { boundHost = host; renderer = new FieldRenderer(host); }
-    renderer?.project(msg, props.path, complete ?? !!msg?.complete);
+export function MessageField<T = unknown>(props: MessageFieldProps<T>) {
+  const [host, setHost] = createSignal<HTMLElement>();
+  const renderer = createMemo(() => {
+    const element = host();
+    return element && new FieldRenderer(element);
   });
+  const selected = createMemo<unknown>(() => pickPath(props.message, props.path));
+  const complete = createMemo(() => props.complete ?? !!pickPath(props.message, 'complete'));
+  createEffect(() => renderer()?.projectValue(selected(), props.path, complete()));
 
   return createDynamic(
     () => messageFieldTag(props.as) as keyof JSX.IntrinsicElements,
     {
-      ref: (el: HTMLElement) => { host = el; },
+      ref: (element: HTMLElement) => { setHost(element); },
       get class() { return props.class; },
       get role() { return props.role; },
       get 'aria-label'() { return props['aria-label']; }
