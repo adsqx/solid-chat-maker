@@ -1,130 +1,78 @@
 # Chat Maker for SolidJS
 
-Browser components and streaming bindings for [Chat Maker Core](https://github.com/adsqx/chat-maker-core). The application owns the endpoint, templates and CSS. No framework or parser is bundled with this adapter.
+SolidJS components and helpers that show a streaming AI chat: a message list with safe, incrementally rendered Markdown, on [Chat Maker Core](https://github.com/adsqx/chat-maker-core). Bring your own endpoint, input and CSS. The components create DOM nodes and run in the browser only (no server rendering).
 
-## Install the Git preview
+## Install
 
-This branch targets Core and adapter `0.0.0-stream.14` with SolidJS `^1.9.14`. Use matching reviewed commits for both packages. Replace `CORE_SHA` with the Core revision in the adapter's `package.json` and `ADAPTER_SHA` with the adapter commit.
+Git preview `0.0.0-stream.14`. Replace the SHAs with reviewed commits and use the Core revision pinned in this package's `package.json`. `prepare` builds on install. The npm release `stream.13` is older and has none of the optional entries.
 
 ```sh
 npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' solid-js@^1.9.14
 ```
 
-Git installs build via `prepare`. Allow lifecycle scripts only for revisions you trust. To test a source checkout, use Node 22.13+ or 24, then run `npm install`, `npm test` and `npm pack`. Tests check public JSX types, mount the adapter in jsdom and simulate network streams.
-
-### Earlier npm release
-
-The published `stream.13` pair uses Solid Signal Store. The Git preview uses Solid's native signals and has no separate store requirement.
-
-```sh
-npm install @adsq/chat-maker-core@0.0.0-stream.13 @adsq/chat-maker-solid@0.0.0-stream.13 @adsq/solid-signal-store@0.2.1
-```
-
-## Default answer, or your own template
-
-No template is required for history or manual input. For example:
+## Example
 
 ```tsx
-import { ChatMaker } from '@adsq/chat-maker-solid';
+import {Show} from 'solid-js';
+import {ChatMaker, type ChatController} from '@adsq/chat-maker-solid';
+import {createSession} from '@adsq/chat-maker-solid/session';
+import {openaiChat} from '@adsq/chat-maker-core/presets';
 
-<ChatMaker initialMessages={[{ role: 'assistant', content: '**Ready**', complete: true }]} />
-```
-
-The default `.chat-answer` article inside each `.chat-message` uses the same incremental renderer as `MessageField`. The core's `DEFAULT_MESSAGE_PATH` selects a single answer (including `content`, `text` and `choices[0].delta.content`), not all provider fields. Use `contentField="payload.parts[0].body"` to replace that selection. With an explicit `template` callback you own the entire row body: return one or more fields, call a trusted formatter or return `null` to leave the body empty. An empty callback result never triggers the default answer.
-
-## Select the visible fields
-
-```tsx
-import { onMount, onCleanup } from 'solid-js';
-import { createTemplateStream } from '@adsq/chat-maker-solid/stream';
-
-export function Reply() {
-  let box!: HTMLDivElement;
-  const stream = createTemplateStream({ mode: 'main', batchMs: 16 });
-  onMount(() => {
-    onCleanup(stream.bind({
-      host: box, path: 'choices[0].delta.content || content'
-    }));
+export function Chat() {
+  let chat: ChatController | undefined, input!: HTMLInputElement;
+  const {session, status} = createSession({
+    chat: () => chat,
+    map: openaiChat,
+    request: history => ({url: '/api/chat', body: JSON.stringify({messages: history})}),
   });
-
   return <>
-    <div ref={box} />
-    <button onClick={() => stream.start({ url: '/api/chat' }).catch(console.error)}>
-      Start
-    </button>
+    <ChatMaker controllerRef={api => { chat = api; }} />
+    <form onSubmit={event => { event.preventDefault(); void session.send(input.value); input.value = ''; }}>
+      <input ref={input} /> <button>Send</button>
+    </form>
+    <Show when={status() === 'submitted' || status() === 'streaming'}>
+      <button onClick={() => session.stop()}>Stop</button>
+    </Show>
   </>;
 }
 ```
 
-Use a dedicated empty HTML block per binding. Multiple fields can be visible at once, with optional `role` and `messageId` filters. Stream SSE or NDJSON; for example one line could be `{"id":"m","role":"assistant","content":"Hello"}`. Repeated deltas append, whereas `contentMode: 'snapshot'` treats each value as a replacement. Unbinding clears that slot. Late bindings replay matching data during an active request, not after it has ended.
+## Size
 
-Custom `select` and `render` functions run on the UI thread. Selecting an object explicitly selects its subtree. Keep paths, URLs and renderers application-controlled. Validate provider data before custom rendering; do not insert untrusted HTML. Field projection is not an authorization boundary.
+gzip -9, minified, Solid external, Core included. The adapter's own code is 1.5 kB. [Method and versions](https://github.com/adsqx/chat-maker-core/blob/main/bench/compare/RESULTS.md).
 
-For a single answer without custom slots use `createChatStream(() => host, options)` from the same entry point. Start a request after mounting; `cancel()` interrupts it. Unmounting disposes the controller. Starting a new request replaces an active one.
+| render one streamed Markdown answer | kB |
+| --- | ---: |
+| **`MessageField`** | **29.3** |
+| `solid-markdown` 2 (without GFM) | 35.3 |
 
-## Worker and batching
+| message list, streaming answer, stop and regenerate | kB |
+| --- | ---: |
+| **`ChatMaker` + `createSession` + `openaiChat`** | **36.4** |
+| `@ai-sdk/solid` 1.x `useChat` + `solid-markdown` (no list component) | 44.2 |
 
-Pass `mode: 'worker'` and `workerUrl` pointing to a trusted same-origin copy of `@adsq/chat-maker-core/stream.worker.mjs`. Serve that asset as JavaScript and allow it in the application's CSP. In Worker mode the Worker fetches and parses the response; main mode loads no Worker. Preserve the core's lazy main chunk when bundling. For detailed limits see the core README.
+## Performance
 
-Set `batchMs` (0–50, default 16) and `maxBatchCost` (1–1,048,576, default 65,536) at initialization or override them on an individual `start` request. The soft cap counts selected input text in UTF-16 units and 32 per custom non-string value at frame boundaries, not bytes or model tokens.
+Milliseconds to stream an answer with code, tables and lists, Chromium 159 on a shared Xeon VM; "over" means stopped after 2.5 s. Timings vary about 40% between runs.
 
-## Typed history, tools and manual input
+| renderer | 20k chars, 4 per update | 20k, 100 per update | 100k, 100 per update | DOM nodes removed (20k) | selection |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **`MessageField`** | 447 | 123 | 1550 | 15 | kept |
+| `solid-markdown` + `remark-gfm` | over | over | over | 143889 | lost |
 
-```tsx
-import { ChatMaker, MessageField, type ChatController } from '@adsq/chat-maker-solid';
+## Optional entries
 
-interface Reply {
-  id: string;
-  role: 'user' | 'assistant' | 'tool';
-  content?: string;
-  tool?: { label: string; results?: { title: string }[] };
-  complete?: boolean;
-}
+None of them is part of the default import.
 
-export function Conversation() {
-  let chat!: ChatController<Reply>;
-  const history: readonly Reply[] = [{ id: 'm', role: 'assistant', content: 'Starting' }];
-  return <>
-    <ChatMaker<Reply>
-      initialMessages={history}
-      controllerRef={api => { chat = api; }}
-      fieldModes={{ 'tool.label': 'snapshot', 'tool.results': 'snapshot' }}
-      template={message => <>
-        <MessageField message={message} path="content" />
-        <MessageField message={message} path="tool.results[0].title || tool.label" />
-      </>}
-    />
-    <button onClick={() => chat.feed([
-      { id: 'm', tool: { label: 'Searching' } },
-      { id: 'm', content: '…', tool: { results: [{ title: 'Result' }] } }
-    ])}>Add batch</button>
-  </>;
-}
-```
+| entry | gives | details |
+| --- | --- | --- |
+| `./stream` | one answer or selected fields, main thread or Worker | [guide](docs/guide.md) |
+| `./session` | `createSession`: send, stop, resume, regenerate, edit with branches, approval, persistence | [session](https://github.com/adsqx/chat-maker-core/blob/main/docs/session.md) |
+| `./trace` | `createTraceSignal`: reasoning, tool calls and sources as plain steps | [trace](https://github.com/adsqx/chat-maker-core/blob/main/docs/trace.md) |
+| `./dom` | `createStickToBottom`, `createCodeBlocks`: follow the end of the answer, copy buttons, highlighting | [DOM helpers](https://github.com/adsqx/chat-maker-core/blob/main/docs/dom.md) |
 
-`ChatMakerProps<T>` infers the message type from readonly history or an explicit generic. A JSX child callback is also supported. An explicit `template` takes precedence. Render a conditional or custom tool with regular Solid JSX. The controller aliases `ChatMakerHandle<T>` and `ChatController<T>` expose `feed`, `reset`, `getMessages` and `setMessages`. Validate provider-specific data at your boundary. Types describe the expected record shape and cannot guarantee that every streamed frame is complete.
+More: [guide](docs/guide.md) (fields, templates, Worker mode, update rules).
 
-`initialMessages` and engine options configure a mounted instance. Use `setMessages` to replace history. Treat the results of `getMessages()` as read-only snapshots and template arguments as live views. Each row tracks the top-level fields a template reads. `MessageField` also compares its selected value, so an adjacent tool status change can leave the Markdown renderer idle. Passing an array to `feed` coalesces updates by row before publishing them. Existing rows keep their DOM hosts when restored in a different order with stable IDs. Use `messageKey` for custom display identity and `idField` for provider identity. Anonymous rows use their array positions.
+## Development
 
-Manual `feed` processes decoded chunks on the main thread. A live Worker stream uses the bindings above. Sending the same tokens to both APIs duplicates the work. The `connectChatHistory` helper is available from `/stream` for custom history slots.
-
-## One default renderer
-
-Both MessageField and /stream use Chat Maker Core's FieldCodec and SafeDomOps. The framework owns the surrounding template. Pass a path such as `key.key2.key3`, `{{key.key2.key3}}` or `{{items[0].label || title}}`; only data paths are accepted, not executable expressions. Changing the selected path resets that field. Use the same ID for successive fragments. Identical adjacent text deltas append twice; set contentMode to snapshot when each incoming value replaces the preceding field. A correction does not rebuild surrounding rows. Restored records should include complete: true if no more text is expected. Host render callbacks remain the application's responsibility.
-
-For JSX pass the path as a string prop, e.g. `<MessageField message={row} path="{{key.key2.key3}}" />`. JSX expression evaluation and custom render functions stay on the main thread. A Worker only receives field descriptors for template bindings.
-
-## Field updates (stream.13)
-
-Configure a stable `fieldModes` map when creating ChatMaker. Use exact provider paths,
-for example `{ 'tool.matches': 'snapshot', 'meta.label': 'snapshot', 'content': 'delta' }`.
-When using a stream controller, pass the map in its `start` request instead.
-Unspecified text appends, including repeated tokens; status and results replace by
-default. Absent fields are preserved, explicit null clears the branch, and an
-explicit snapshot of a list replaces it (including an empty list).
-
-For a template stream, `bind({ host, path: 'status', when: value => value !== 'idle' })`
-gates the selected value before any trusted select/render callbacks. The predicate
-executes only in the host, not in the Worker. Only select data the host may receive:
-even a hidden value is available to the predicate. Keep the Worker assets and
-the core package at the same revision.
+Node 22.13 or newer. `npm install`, `npm test`, `npm pack`. Tests check the public JSX types and mount the adapter in jsdom with simulated streams.
