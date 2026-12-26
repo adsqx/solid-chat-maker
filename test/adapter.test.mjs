@@ -11,6 +11,7 @@ const host = document.querySelector('main');
 const { createComponent } = await import('solid-js');
 const { render } = await import('solid-js/web');
 const { ChatMaker, MessageField } = await import('@adsq/chat-maker-solid');
+const { settle } = await import('./support/solid.mjs');
 const { createTemplateStream } = await import('@adsq/chat-maker-solid/stream');
 
 function mountHistory() {
@@ -257,12 +258,12 @@ test('dynamic path and host select the current value without invoking provider g
   }), host);
   try {
     assert.equal(host.querySelector('section').textContent, 'A');
-    setPath('missing');
+    setPath('missing'); settle();
     assert.equal(host.textContent, '');
     setPath('title');
-    setAs('article');
+    setAs('article'); settle();
     assert.equal(host.querySelector('article').textContent, 'B');
-    setAs('script');
+    setAs('script'); settle();
     assert.equal(host.firstElementChild.localName, 'div');
     assert.equal(host.textContent, 'B');
   } finally { dispose(); }

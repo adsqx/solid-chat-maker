@@ -1,4 +1,4 @@
-import { createSignal, getOwner, onCleanup, type Accessor } from 'solid-js';
+import { commit, createSignal, getOwner, onCleanup, type Accessor } from '#solid';
 import { createTrace, type Trace, type TraceItem, type TraceMapper } from '@adsq/chat-maker-core/trace';
 
 export type * from '@adsq/chat-maker-core/trace';
@@ -9,6 +9,6 @@ export function createTraceSignal<Frame = any>(map?: TraceMapper<Frame>): { trac
   if (!getOwner()) throw Error('Create a trace within a Solid owner');
   const trace = createTrace<Frame>(map);
   const [steps, setSteps] = createSignal(trace.steps);
-  onCleanup(trace.subscribe(() => setSteps(() => trace.steps)));
+  onCleanup(trace.subscribe(() => { commit(() => setSteps(() => trace.steps)); }));
   return { trace, steps };
 }

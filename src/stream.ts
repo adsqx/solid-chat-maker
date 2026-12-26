@@ -1,4 +1,4 @@
-import { getOwner, onCleanup } from 'solid-js';
+import { getOwner, onCleanup } from '#solid';
 import {
   createStreamBinding, createTemplateStream as createTemplate,
   type StreamOptions, type StreamController, type TemplateController

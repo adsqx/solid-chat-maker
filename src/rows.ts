@@ -1,4 +1,4 @@
-import { createSignal, getListener, type Signal } from 'solid-js';
+import { createSignal, getListener, type Signal } from '#solid';
 import type { ChatMessage } from '@adsq/chat-maker-core';
 
 type Key = string | number;

@@ -1,5 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, For, type JSX } from 'solid-js';
-import { createDynamic, insert } from 'solid-js/web';
+import { commit, createMemo, createSignal, each, element as dynamicElement, insert, watch, type JSX } from '#solid';
 import {
   ChatEngine, DEFAULT_MESSAGE_PATH, FieldRenderer, messageFieldTag, metadataKey, pickPath, rowKey,
   type ChatEngineOptions, type ChatMakerHandle, type ChatMessage
@@ -38,7 +37,7 @@ export function ChatMaker<T extends object = ChatMessage>(props: ChatMakerProps<
   let rows = engine.getMessages().map((message, index) => createRow(keyOf(message, index), message));
   const [listRows, setRows] = createSignal(rows);
   const controller: ChatMakerHandle<T> = {
-    feed: chunk => batch(() => {
+    feed: chunk => commit(() => {
       // Only a new or re-keyed row needs a structural update to <For>.
       let next = rows;
       function publish(index: number, row: ChatMessage) {
@@ -61,10 +60,10 @@ export function ChatMaker<T extends object = ChatMessage>(props: ChatMakerProps<
     }),
     reset() {
       engine.reset();
-      setRows(rows = []);
+      commit(() => setRows(rows = []));
     },
     getMessages: () => engine.getMessages() as T[],
-    setMessages: messages => batch(() => {
+    setMessages: messages => commit(() => {
       engine.setMessages(messages);
       setRows(rows = restoreRows(rows, engine.getMessages(), keyOf));
     }),
@@ -72,31 +71,27 @@ export function ChatMaker<T extends object = ChatMessage>(props: ChatMakerProps<
   props.controllerRef?.(controller);
 
   const list = document.createElement('div');
-  createEffect(() => { list.className = props.class ?? ''; });
-  insert(list, For({
-    get each() { return listRows(); },
-    children: ({ message }) => {
-      const element = document.createElement('div');
-      element.className = 'chat-message';
-      const roleValue = createMemo(() => metadataKey(pickPath(message, roleField)) ?? metadataKey(message.role));
-      insert(element, () => {
-        const template = props.template ?? props.children;
-        if (template) return template(message as T);
-        return MessageField({
-          message,
-          class: 'chat-answer',
-          role: 'article',
-          get 'aria-label'() { return roleValue(); },
-          get path() { return props.contentField || DEFAULT_MESSAGE_PATH; }
-        });
+  watch(() => props.class ?? '', name => { list.className = name; });
+  insert(list, each(listRows, ({ message }) => {
+    const element = document.createElement('div');
+    element.className = 'chat-message';
+    const roleValue = createMemo(() => metadataKey(pickPath(message, roleField)) ?? metadataKey(message.role));
+    insert(element, () => {
+      const template = props.template ?? props.children;
+      if (template) return template(message as T);
+      return MessageField({
+        message,
+        class: 'chat-answer',
+        role: 'article',
+        get 'aria-label'() { return roleValue(); },
+        get path() { return props.contentField || DEFAULT_MESSAGE_PATH; }
       });
-      createEffect(() => {
-        const role = roleValue();
-        if (role == null) element.removeAttribute('data-role');
-        else element.dataset.role = role;
-      });
-      return element;
-    }
+    });
+    watch(roleValue, role => {
+      if (role == null) element.removeAttribute('data-role');
+      else element.dataset.role = role;
+    });
+    return element;
   }));
   return list;
 }
@@ -121,10 +116,10 @@ export function MessageField<T = unknown>(props: MessageFieldProps<T>) {
   });
   const selected = createMemo<unknown>(() => pickPath(props.message, props.path));
   const complete = createMemo(() => props.complete ?? !!pickPath(props.message, 'complete'));
-  createEffect(() => renderer()?.projectValue(selected(), props.path, complete()));
+  watch(() => [renderer(), selected(), props.path, complete()] as const, ([field, value, path, done]) => field?.projectValue(value, path, done));
 
-  return createDynamic(
-    () => messageFieldTag(props.as) as keyof JSX.IntrinsicElements,
+  return dynamicElement(
+    () => messageFieldTag(props.as),
     {
       ref: (element: HTMLElement) => { setHost(element); },
       get class() { return props.class; },

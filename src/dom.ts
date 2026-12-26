@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from 'solid-js';
+import { createSignal, onCleanup } from '#solid';
 import { codeBlocks, stickToBottom, type CodeBlockOptions, type StickToBottom } from '@adsq/chat-maker-core/dom';
 
 export type * from '@adsq/chat-maker-core/dom';

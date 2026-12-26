@@ -1,4 +1,4 @@
-import { batch, createSignal, getOwner, onCleanup, type Accessor } from 'solid-js';
+import { commit, createSignal, getOwner, onCleanup, type Accessor } from '#solid';
 import { createChatSession, type ChatSession, type SessionOptions, type SessionStatus } from '@adsq/chat-maker-core/session';
 
 export type * from '@adsq/chat-maker-core/session';
@@ -12,7 +12,7 @@ export function createSession(options: SessionOptions): {
   const session = createChatSession(options);
   const [status, setStatus] = createSignal(session.status);
   const [error, setError] = createSignal(session.error);
-  session.subscribe(() => batch(() => { setStatus(session.status); setError(() => session.error); }));
+  session.subscribe(() => commit(() => { setStatus(session.status); setError(() => session.error); }));
   onCleanup(() => session.dispose());
   return { session, status, error };
 }

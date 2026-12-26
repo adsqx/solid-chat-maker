@@ -8,7 +8,8 @@ for (const name of ['window', 'document', 'HTMLElement', 'Node', 'Element', 'loc
 }
 const host = document.querySelector('main');
 
-const { createComponent, createEffect } = await import('solid-js');
+const { createComponent } = await import('solid-js');
+const { effect } = await import('./support/solid.mjs');
 const { render } = await import('solid-js/web');
 const { ChatMaker } = await import('@adsq/chat-maker-solid');
 const { createSession } = await import('@adsq/chat-maker-solid/session');
@@ -31,7 +32,7 @@ test('session, trace and DOM helpers drive a mounted ChatMaker', async () => {
     stick = createStickToBottom();
     stick.ref(box);
     createCodeBlocks()(box);
-    createEffect(() => states.push(value.status()));
+    effect(value.status, status => states.push(status));
     box.append(createComponent(ChatMaker, { controllerRef: handle => { chat = handle; } }));
     return box;
   }, host);

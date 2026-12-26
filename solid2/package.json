@@ -1,0 +1,10 @@
+{
+  "name": "chat-maker-on-solid-2",
+  "private": true,
+  "type": "module",
+  "description": "Solid 2 beside the 1.9 in the repository root: solid-2.ts is compiled and the tests run against it.",
+  "dependencies": {
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
+  }
+}

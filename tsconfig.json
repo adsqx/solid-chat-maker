@@ -17,5 +17,8 @@
   },
   "include": [
     "src"
+  ],
+  "exclude": [
+    "src/solid-2.ts"
   ]
 }
