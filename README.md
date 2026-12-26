@@ -10,6 +10,8 @@ Git preview `0.0.0-stream.14`. Replace the SHAs with reviewed commits and use th
 npm install 'git+https://github.com/adsqx/chat-maker-core.git#CORE_SHA' 'git+https://github.com/adsqx/solid-chat-maker.git#ADAPTER_SHA' solid-js@^1.9.14
 ```
 
+On Solid 2 install `solid-js@2 @solidjs/web@2` and add the export condition `solid-2`: `resolve.conditions: ['solid-2', ...defaultClientConditions]` in Vite and `customConditions: ['solid-2']` in `tsconfig.json`. Without it the build stops at an import Solid 2 no longer has.
+
 ## Example
 
 ```tsx
